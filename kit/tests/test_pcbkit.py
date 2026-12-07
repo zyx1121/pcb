@@ -108,6 +108,23 @@ class Bom(unittest.TestCase):
         self.assertEqual(missing, [])
 
 
+class BottomRotation(unittest.TestCase):
+    def test_bottom_is_mirrored_to_the_top_view(self):
+        # Fabrication Toolkit and kicad-jlcpcb-tools: 180 minus the KiCad angle, then the correction
+        for rot, want in ((0, 180), (90, 90), (180, 0), (270, 270), (45, 135)):
+            self.assertEqual(fab.jlc_rotation(rot, "Bottom"), want)
+
+    def test_top_is_unchanged(self):
+        for rot in (0, 90, 180, 270):
+            self.assertEqual(fab.jlc_rotation(rot, "Top"), rot)
+
+    def test_correction_is_added_after_the_mirror(self):
+        self.assertEqual(fab.jlc_rotation(0, "Bottom", 90), 270)
+        self.assertEqual(fab.jlc_rotation(90, "Bottom", 90), 180)
+        self.assertEqual(fab.jlc_rotation(90, "Top", 90), 180)
+        self.assertEqual(fab.jlc_rotation(-90, "Bottom"), 270)
+
+
 class EasyEda(unittest.TestCase):
     def test_offset_from_pin1(self):
         from pcbkit import easyeda

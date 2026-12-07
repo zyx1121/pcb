@@ -9,6 +9,12 @@ CPL, two differences from KiCad's position file:
   LCSC number ("^C7484$"). Order: an entry for the LCSC number, then the angle from the part's EasyEDA
   footprint to the KiCad one (easyeda.py, what the preview uses), then a footprint-name entry, then 0.
   The jlc gate fails where an LCSC entry disagrees with the EasyEDA angle (waive it with the reason).
+- Bottom side: KiCad gives a flipped part's angle as seen from the bottom. JLCPCB reads every angle as seen
+  from the top, so a bottom part goes out as 180 minus its KiCad angle, then the correction is added (the
+  same rule as Fabrication Toolkit and kicad-jlcpcb-tools). The EasyEDA angle is read for top parts only;
+  bottom parts with more than 2 pads are listed for the preview check. Some JLCPCB engineers have asked for
+  the angle minus 180 instead (kicad-jlcpcb-tools issue 636, open): the two agree at 0 and 180 and differ by
+  180 at 90 and 270, so check bottom parts at 90 or 270 in the preview and with the engineer.
 - Position: JLCPCB centres each model on the point. KiCad anchors a through-hole footprint on pin 1, so
   through-hole parts get the centre of their body (the F.Fab outline).
 
@@ -27,6 +33,13 @@ from pathlib import Path
 
 from . import easyeda, kicad
 from .config import Config
+
+def jlc_rotation(rot: float, side: str, add: float = 0) -> float:
+    """The CPL angle for a KiCad footprint angle: bottom parts are mirrored to the top view first, then the
+    correction is added, in degrees counter-clockwise."""
+    base = (180 - rot) if side == "Bottom" else rot
+    return (base + add) % 360
+
 
 def fields(comp) -> dict[str, str]:
     out = {f.get("name"): (f.text or "") for f in comp.iter("field")}
@@ -92,7 +105,8 @@ def cpl_rows(cfg: Config, unmatched: set[str] | None = None, log: list[dict] | N
         if ref in cfg.split:  # one row per piece, at the middle of that piece's pads
             for piece, pad in cfg.split[ref]:
                 ps = [q.GetPosition() for q in fp.Pads() if q.GetNumber() == pad]
-                rows.append([piece, sum(q.x for q in ps) / len(ps), sum(q.y for q in ps) / len(ps), side, rot % 360])
+                rows.append([piece, sum(q.x for q in ps) / len(ps), sum(q.y for q in ps) / len(ps), side,
+                             jlc_rotation(rot, side)])
                 if log is not None:
                     log.append({"ref": piece, "side": side, "rule": None, "easyeda": None})
             continue
@@ -114,6 +128,8 @@ def cpl_rows(cfg: Config, unmatched: set[str] | None = None, log: list[dict] | N
                 look.setdefault("facing", set()).add(ref)
             elif len(numbers) == 2 and POLAR.search(name):
                 look.setdefault("polarity", set()).add(ref)
+            if side == "Bottom" and len(numbers) > 2 and by_code is None:
+                look.setdefault("bottom", set()).add(ref)
         # an entry for the LCSC number overrides, then the EasyEDA angle, then a footprint pattern
         add = next((a for a in (by_code, easy, by_name) if a is not None), None)
         if add is None:
@@ -124,7 +140,7 @@ def cpl_rows(cfg: Config, unmatched: set[str] | None = None, log: list[dict] | N
             x, y = body_centre(p, fp)
         else:
             x, y = fp.GetPosition().x, fp.GetPosition().y
-        rows.append([ref, x, y, side, (rot + add) % 360])
+        rows.append([ref, x, y, side, jlc_rotation(rot, side, add)])
     return [[r, f"{p.ToMM(x - org.x):.4f}mm", f"{p.ToMM(org.y - y):.4f}mm", s, f"{a:.0f}"] for r, x, y, s, a in rows]
 
 
@@ -223,6 +239,10 @@ def run(cfg: Config) -> list[str]:
     if look.get("polarity"):
         report.append("polarized two-pad parts (check the + or cathode mark in JLCPCB's preview): "
                       + ", ".join(sorted(look["polarity"])))
+    if look.get("bottom"):
+        report.append("bottom side, angle mirrored to the top view and not checked against EasyEDA (check in "
+                      "JLCPCB's preview, then set the LCSC number in [fab] rotate): "
+                      + ", ".join(sorted(look["bottom"])))
     if cfg.hand:
         report.append("by hand: " + ", ".join(cfg.hand))
     return report
